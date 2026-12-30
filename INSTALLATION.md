@@ -43,6 +43,14 @@ Il crée une liste d'essai dans ton Google Sheets, envoie deux réservations en 
 
 Ensuite, sur le site : crée une liste, ouvre le lien des proches en navigation privée, réserve un cadeau, et regarde que rien ne change dans ta liste à toi.
 
+## Les séries (mangas, BD)
+
+Dans **Ajouter une idée**, choisis **Une série**. Écris le nom, puis « J'ai jusqu'au tome 5 ». « Dernier tome voulu » est facultatif : vide, la série continue sans fin.
+
+- Tes proches voient une étagère et cochent les tomes qu'ils offrent. Seuls ces tomes s'emballent, les autres restent libres.
+- Quand tu as de nouveaux tomes, change « J'ai jusqu'au tome ». Si quelqu'un avait réservé un tome que tu ne demandes plus, cette personne est prévenue, et toi non.
+- Une idée simple ne peut pas devenir une série. Retire-la et ajoute-la à nouveau.
+
 ## Garder la surprise
 
 - Les réservations sont dans un onglet masqué du Google Sheets. **Ne l'affiche pas** : tu verrais qui t'offre quoi.
@@ -53,10 +61,12 @@ Ensuite, sur le site : crée une liste, ouvre le lien des proches en navigation 
 | Problème | Solution |
 |---|---|
 | Quelqu'un a perdu son lien à lui | Dans l'onglet **Listes** du Google Sheets, prends son code (`L…`) et sa clé (`K…`). Son lien : `adresse-du-site/#/a-moi/L…/K…` |
-| Un proche ne peut plus annuler (autre téléphone, navigateur vidé) | Affiche l'onglet masqué et supprime la ligne de sa réservation. Si c'est ta liste, demande à quelqu'un d'autre de le faire. |
+| Un proche ne peut plus annuler (autre téléphone, navigateur vidé) | Affiche l'onglet masqué et supprime la ligne de sa réservation (pour une série, il peut y en avoir plusieurs). Si c'est ta liste, demande à quelqu'un d'autre de le faire. |
 | Le site dit « Pas de réponse » alors qu'internet marche | Vérifie « Qui a accès : Tout le monde » et que l'adresse finit par `/exec`. |
 
 ## Changer le programme Google plus tard
+
+Quand le programme et le site changent ensemble, mets toujours **Google à jour en premier**, lance `node outils/verifier.js`, puis publie le site.
 
 Colle le nouveau code, puis **Déployer > Gérer les déploiements > crayon > Version : Nouvelle version > Déployer**. Ne fais pas « Nouveau déploiement » : l'adresse changerait.
 

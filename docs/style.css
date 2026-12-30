@@ -334,6 +334,76 @@ figcaption { margin-top: 12px; font-weight: 600; }
   .grande .boite { aspect-ratio: 2.11; }
 }
 
+/* ---------- Une série : des tomes sur une étagère ---------- */
+
+.serie { grid-column: 1 / -1; }
+.etagere {
+  --tome: 86px; --rang: 112px;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(50px, 1fr)); grid-auto-rows: var(--tome);
+  gap: calc(var(--rang) - var(--tome)) 8px; align-content: start;
+  padding: 20px 14px 26px; border-radius: var(--coin);
+  /* Les planches se répètent sous chaque rangée de tomes. */
+  background: repeating-linear-gradient(transparent 0 var(--tome), var(--planche) var(--tome) calc(var(--tome) + 6px), var(--sous-planche) calc(var(--tome) + 6px) calc(var(--tome) + 9px), transparent calc(var(--tome) + 9px) var(--rang)) 0 20px / 100% calc(100% - 20px) no-repeat var(--mur);
+}
+/* Sur grand écran, l'étagère garde la hauteur des boîtes voisines. */
+@media (min-width: 621px) { .serie { grid-column: span 2; } .etagere { min-height: calc(var(--rang) * 2 + 20px); } }
+.etagere[data-teinte=glace] { --mur: var(--glace); --planche: #7FA6BA; --sous-planche: #A9C7D5; --encre-tome: #1B3350; }
+.etagere[data-teinte=rose] { --mur: var(--rose); --planche: #D98A98; --sous-planche: #E8ACB7; --encre-tome: #8E1029; }
+.etagere[data-teinte=miel] { --mur: var(--miel); --planche: #C99A3C; --sous-planche: #E0BC6E; --encre-tome: #5A3B06; }
+.etagere[data-teinte=menthe] { --mur: var(--menthe); --planche: #77A48C; --sous-planche: #9CC1AD; --encre-tome: #0F4236; }
+
+.tome { position: relative; display: block; min-width: 0; color: var(--encre-tome); transition: translate .2s var(--sortie); }
+label.tome { cursor: pointer; }
+/* Un manga se lit de droite à gauche : le dos du livre est à droite. */
+.dos {
+  position: absolute; inset: 0; display: grid; place-items: center; padding-right: 5px;
+  border-radius: 2px 3px 3px 2px; background: linear-gradient(270deg, var(--encre-tome) 5px, transparent 5px) var(--blanc);
+  box-shadow: 0 2px 4px rgb(18 36 30 / .22); font: 400 1.375rem/1 var(--titre);
+}
+.papier-tome {
+  --largeur-ruban: 7px;
+  position: absolute; inset: 0; overflow: hidden; border-radius: 3px;
+  background: var(--fond) var(--motif) 0 0 / 66px;
+  clip-path: inset(100% 0 0 0); transition: clip-path .4s var(--sortie);
+}
+.papier-tome .ruban { box-shadow: 0 1px 2px rgb(0 0 0 / .3); }
+.papier-tome .ruban-h { top: 20%; }
+.papier-tome .ruban-v { left: 62%; }
+.tome-marque {
+  position: absolute; left: 2px; right: 2px; bottom: 6px; display: grid; justify-items: center; padding: 4px 1px 5px;
+  background: var(--blanc); color: var(--encre); border-radius: 2px;
+}
+.tome-marque b { font: 400 1.125rem/1 var(--titre); }
+.tome-nom { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 .75rem/1.2 var(--courant); }
+.tome-ok {
+  position: absolute; top: -9px; left: 50%; display: grid; place-items: center; width: 24px; height: 24px; margin-left: -12px;
+  border-radius: 50%; background: var(--sapin); color: var(--blanc); scale: 0; transition: scale .18s var(--sortie);
+}
+.tome-ok .icone { width: 14px; height: 14px; }
+
+[data-etat=choisi].tome, [data-etat=pose].tome { translate: 0 -8px; }
+[data-etat=choisi] .dos, [data-etat=pose] .dos { box-shadow: 0 0 0 3px var(--sapin), 0 10px 12px -4px rgb(18 36 30 / .4); }
+[data-etat=choisi] .tome-ok, [data-etat=pose] .tome-ok { scale: 1; }
+[data-etat=pose] .papier-tome { clip-path: inset(72% 0 0 0); }
+[data-etat=moi] .papier-tome, [data-etat=pris] .papier-tome { clip-path: inset(0); }
+[data-etat=moi] .papier-tome { box-shadow: inset 0 0 0 3px var(--sapin); }
+[data-etat=pris].tome { cursor: default; }
+[data-etat=rendu] .dos { background: none; box-shadow: none; outline: 2px dashed var(--encre-tome); outline-offset: -2px; padding-right: 0; }
+.tome:has(:focus-visible) .dos { outline: 3px solid var(--cerise); outline-offset: 2px; }
+.etagere:disabled .tome { cursor: default; }
+@media (hover: hover) { label.tome[data-etat=nu]:hover { translate: 0 -4px; } }
+.suite {
+  display: grid; place-content: center; justify-items: center; gap: 2px; padding: 0; border: 2px dashed var(--encre-tome); border-radius: 3px;
+  background: none; font: 600 .8125rem/1.2 var(--courant); cursor: pointer;
+}
+.etat-serie { display: grid; gap: 2px; flex-basis: 100%; }
+.etat-serie:focus { outline: none; }
+.etat-serie:empty { display: none; }
+.etat-serie + .bouton { margin-top: 10px; }
+.alerte { margin-bottom: 6px; padding: 10px 14px; background: var(--miel); border-radius: var(--coin); font-size: var(--t-petit); line-height: 1.4; }
+.coeur-titre { color: var(--cerise); margin-right: 7px; }
+.coeur-titre .icone { vertical-align: -.16em; }
+
 /* ---------- Fenêtres et annonces ---------- */
 
 .fenetre {
@@ -349,6 +419,13 @@ figcaption { margin-top: 12px; font-weight: 600; }
 .avec-apercu { display: grid; grid-template-columns: 1fr 156px; gap: 20px; align-items: start; }
 .apercu { order: 2; width: 156px; height: 156px; margin-top: 26px; }
 .apercu .grand-dessin { width: 76px; height: 76px; }
+.sans-apercu { grid-template-columns: 1fr !important; }
+.choix-type { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 9px; background: #E0E9ED; }
+.choix-type label { position: relative; display: grid; place-items: center; min-height: 46px; padding: 6px 10px; border-radius: var(--coin); font-weight: 600; line-height: 1.2; text-align: center; cursor: pointer; }
+.choix-type label:has(:checked) { background: var(--blanc); box-shadow: 0 1px 4px rgb(18 36 30 / .22); }
+.choix-type label:has(:focus-visible) { outline: 3px solid var(--cerise); outline-offset: 2px; }
+.bloc-serie { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; align-items: start; }
+.resultat { grid-column: 1 / -1; font-weight: 600; font-size: var(--t-petit); }
 .case { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
 .case input { width: 24px; height: 24px; margin: 0; accent-color: var(--cerise); flex: none; }
 .dessins { display: grid; grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); gap: 6px; margin-top: 8px; }

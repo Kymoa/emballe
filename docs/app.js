@@ -41,6 +41,27 @@ const pareil = (a, b) => a.trim().localeCompare(b.trim(), 'fr', { sensitivity: '
 const listeDe = (prenom) => (/^([aeiouhàâéèêëîïôöùûü]|y[^aeiouéèê])/i.test(prenom) ? `La liste d’${prenom}` : `La liste de ${prenom}`);
 const afficherPrix = (prix) => (/^\d+([.,]\d{1,2})?$/.test(prix) ? `${prix.replace('.', ',').replace(/,(\d)$/, ',$10')} €` : prix);
 
+/** [6, 7, 8, 10] devient « 6 à 8 et 10 ». */
+function numerosEnTexte(numeros) {
+  const suites = [];
+  for (const n of numeros) {
+    const derniere = suites.at(-1);
+    if (derniere && derniere[1] === n - 1) derniere[1] = n; else suites.push([n, n]);
+  }
+  const morceaux = suites.flatMap(([a, b]) => (b - a > 1 ? [`${a} à ${b}`] : a === b ? [`${a}`] : [`${a}`, `${b}`]));
+  return morceaux.length < 2 ? morceaux.join('') : `${morceaux.slice(0, -1).join(', ')} et ${morceaux.at(-1)}`;
+}
+const lesTomes = (numeros) => `${numeros.length > 1 ? 'les tomes' : 'le tome'} ${numerosEnTexte(numeros)}`;
+const majuscule = (texte) => texte[0].toUpperCase() + texte.slice(1);
+const tomesVoulus = ({ de, a }) => (a === null ? `À partir du tome ${de}` : a === de ? `Seulement le tome ${de}` : `Du tome ${de} au tome ${a}`);
+const estVoulu = (serie, n) => n >= serie.de && (serie.a === null || n <= serie.a);
+
+/** Une série n'est complète que si tous ses tomes sont pris. Sans dernier tome, il en reste toujours. */
+function toutReserve(c) {
+  if (!c.serie || c.retire) return Boolean(c.reserve) || c.retire;
+  return c.serie.a !== null && c.pris.filter((p) => estVoulu(c.serie, p.tome)).length === c.serie.a - c.serie.de + 1;
+}
+
 function siteDe(lien) {
   try { return new URL(lien).hostname.replace(/^www\./, ''); } catch { return 'le site'; }
 }
@@ -327,7 +348,7 @@ function montrerListe(vue) {
   const mienne = vue.role === 'proprietaire';
   const { id, prenom, mot, papier } = vue.liste;
   const ordre = vue.cadeaux.map((c, i) => ({ c, i }))
-    .sort((a, b) => (mienne ? 0 : Boolean(a.c.reserve) - Boolean(b.c.reserve)) || b.c.coeur - a.c.coeur || a.i - b.i).map(({ c }) => c.id);
+    .sort((a, b) => (mienne ? 0 : toutReserve(a.c) - toutReserve(b.c)) || b.c.coeur - a.c.coeur || a.i - b.i).map(({ c }) => c.id);
   ecran = { id, vue, ordre, cartes: new Map(), lu: Date.now(),
     grille: h('ul', { class: 'grille' }), resume: h('div', { class: 'resume' }) };
 
@@ -351,7 +372,7 @@ function actualiser(vue) {
 
   for (const [id, carte] of ecran.cartes) if (!parId.has(id)) { carte.el.remove(); ecran.cartes.delete(id); }
   const places = ecran.ordre.map((id) => {
-    if (!ecran.cartes.has(id)) ecran.cartes.set(id, creerCarte(parId.get(id), mienne));
+    if (!ecran.cartes.has(id)) ecran.cartes.set(id, (parId.get(id).serie ? creerCarteSerie : creerCarte)(parId.get(id), mienne));
     const carte = ecran.cartes.get(id);
     carte.montrer(parId.get(id));
     return carte.el;
@@ -380,8 +401,12 @@ function resumeProche(vue) {
   if (!vue.cadeaux.length) {
     return [h('div', { class: 'rien' }, h('h2', {}, 'Rien pour l’instant'), h('p', {}, `${vue.liste.prenom} n’a pas encore ajouté d’idée. Reviens avec le même lien.`))];
   }
-  const libres = enListe.filter((c) => !c.reserve).length;
-  const offerts = vue.cadeaux.filter((c) => c.reserve?.moi).map((c) => c.nom);
+  const libres = enListe.filter((c) => !toutReserve(c)).length;
+  const offerts = vue.cadeaux.flatMap((c) => {
+    if (!c.serie) return c.reserve?.moi ? [c.nom] : [];
+    const miens = c.pris.filter((p) => p.moi).map((p) => p.tome);
+    return miens.length ? [`${c.nom} (${miens.length > 1 ? 'tomes' : 'tome'} ${numerosEnTexte(miens)})`] : [];
+  });
   return [
     h('p', { class: 'compte' }, libres ? `${pluriel(libres, 'cadeau encore libre', 'cadeaux encore libres')} sur ${enListe.length}` : 'Tout est réservé'),
     offerts.length ? h('p', {}, h('strong', {}, 'Tu offres : '), offerts.join(', ')) : null,
@@ -393,6 +418,21 @@ function carteAjout(premiere) {
   return h('li', { class: 'carte' }, h('button', { type: 'button', class: 'ajout', onclick: () => ouvrirCadeau() },
     dessin('i-plus'), h('span', {}, premiere ? 'Ajouter ma première idée' : 'Ajouter une idée')));
 }
+
+function detailsCadeau(c, voulus) {
+  const prix = c.prix && (c.serie ? `${afficherPrix(c.prix)} le tome` : afficherPrix(c.prix));
+  return [
+    h('div', { class: 'ligne-titre' }, h('h2', {}, c.nom), prix && h('p', { class: 'prix' }, prix)),
+    voulus && h('p', {}, voulus),
+    c.note && h('p', { class: 'note' }, c.note),
+    c.lien && h('a', { class: 'lien', href: c.lien, target: '_blank', rel: 'noopener noreferrer' }, `Voir sur ${siteDe(c.lien)}`, dessin('i-lien')),
+  ].filter(Boolean);
+}
+
+const boutonsProprietaire = (id) => [
+  h('button', { type: 'button', class: 'lien', onclick: () => ouvrirCadeau(ecran.vue.cadeaux.find((c) => c.id === id)) }, dessin('i-crayon'), 'Modifier'),
+  h('button', { type: 'button', class: 'lien', onclick: (e) => retirer(id, e.currentTarget) }, dessin('i-poubelle'), h('span', { class: 'texte' }, 'Retirer')),
+];
 
 function creerCarte(cadeau, mienne) {
   const { boite, contenu, etiquette: marque } = creerBoite(cadeau, papierDuCadeau(cadeau.id, ecran.vue.liste.papier));
@@ -411,18 +451,10 @@ function creerCarte(cadeau, mienne) {
       precedent = fiche;
       el.classList.toggle('grande', c.coeur);
       coeur.hidden = !c.coeur;
-      texte.replaceChildren(...[
-        h('div', { class: 'ligne-titre' }, h('h2', {}, c.nom), c.prix && h('p', { class: 'prix' }, afficherPrix(c.prix))),
-        c.note && h('p', { class: 'note' }, c.note),
-        c.lien && h('a', { class: 'lien', href: c.lien, target: '_blank', rel: 'noopener noreferrer' }, `Voir sur ${siteDe(c.lien)}`, dessin('i-lien')),
-      ].filter(Boolean));
+      texte.replaceChildren(...detailsCadeau(c));
     }
     if (mienne) {
-      if (!pied.children.length) {
-        pied.append(
-          h('button', { type: 'button', class: 'lien', onclick: () => ouvrirCadeau(ecran.vue.cadeaux.find((x) => x.id === c.id)) }, dessin('i-crayon'), 'Modifier'),
-          h('button', { type: 'button', class: 'lien', onclick: (e) => retirer(c.id, e.currentTarget) }, dessin('i-poubelle'), h('span', { class: 'texte' }, 'Retirer')));
-      }
+      if (!pied.children.length) pied.append(...boutonsProprietaire(c.id));
       return;
     }
     const nouvelEtat = JSON.stringify([c.reserve, c.retire]);
@@ -450,6 +482,176 @@ function creerCarte(cadeau, mienne) {
     }
   } };
   return carte;
+}
+
+/* ---------- Une série : une étagère, et chacun emballe ses tomes ---------- */
+
+const PLACES = 12; // Tomes montrés d'abord, puis à chaque appui sur « Suite ».
+
+function creerTome(n, auClic) {
+  const coche = auClic && h('input', { type: 'checkbox', class: 'lu', onchange: () => auClic(n) });
+  const nom = h('span', { class: 'tome-nom' });
+  const el = h(auClic ? 'label' : 'span', { class: 'tome', 'data-etat': 'nu' }, coche,
+    h('span', { class: 'dos', 'aria-hidden': auClic ? 'true' : null }, h('span', { class: 'lu' }, 'Tome '), `${n}`),
+    auClic && h('span', { class: 'papier-tome', 'aria-hidden': 'true' },
+      h('i', { class: 'ruban ruban-h' }), h('i', { class: 'ruban ruban-v' }), h('span', { class: 'tome-marque' }, h('b', {}, `${n}`), nom)),
+    auClic && h('span', { class: 'tome-ok', 'aria-hidden': 'true' }, dessin('i-ok')));
+  return { el, peindre(etat, par) {
+    el.dataset.etat = etat;
+    if (!coche) return;
+    if (par) nom.textContent = par;
+    coche.checked = etat === 'choisi' || etat === 'pose' || etat === 'moi';
+    coche.disabled = etat === 'pris';
+    coche.setAttribute('aria-label', `Tome ${n}${etat === 'pris' ? `, réservé par ${par}` : etat === 'moi' ? ', réservé par toi' : ''}`);
+    el.title = etat === 'pris' ? `Tome ${n} : ${par}` : '';
+  } };
+}
+
+function creerCarteSerie(cadeau, mienne) {
+  const ici = ecran;
+  const teinte = TEINTES[cadeau.id.charCodeAt(cadeau.id.length - 1) % TEINTES.length];
+  const etagere = h('fieldset', { class: 'etagere', 'data-teinte': teinte });
+  habiller(etagere, papierDuCadeau(cadeau.id, ecran.vue.liste.papier));
+  const suite = h('button', { type: 'button', class: 'tome suite', 'aria-label': 'Afficher les tomes suivants', onclick: () => { places += PLACES; ranger(); } }, dessin('i-plus'), 'Suite');
+  const texte = h('div', { class: 'details' });
+  const etatSerie = h('div', { class: 'etat-serie', tabindex: '-1' });
+  const bouton = h('button', { type: 'button', class: 'bouton principal large', onclick: envoyer });
+  const pied = h('div', { class: 'action' }, mienne ? boutonsProprietaire(cadeau.id) : [etatSerie, bouton]);
+  const el = h('li', { class: 'carte serie' }, etagere, texte, pied);
+
+  const tomes = new Map(); // numéro → tome affiché
+  let c = cadeau;
+  let pris = new Map(); // numéro → { par, moi }
+  let places = 0;
+  // Les choix pas encore envoyés. Ils restent quand la page se met à jour toute seule.
+  const prendre = new Set();
+  const rendre = new Set();
+  let enCours = false;
+  let repos = false;
+
+  const enOrdre = (numeros) => [...numeros].sort((a, b) => a - b);
+
+  function numerosAMontrer() {
+    const fin = c.serie.a ?? 999;
+    const montres = new Set();
+    if (!c.retire) for (let n = c.serie.de; n <= Math.min(fin, c.serie.de + places - 1); n++) montres.add(n);
+    // Un tome réservé se voit toujours, même loin dans la série. S'il n'est plus demandé, seul celui qui l'offre le voit.
+    for (const [n, p] of pris) if (p.moi || c.retire || estVoulu(c.serie, n)) montres.add(n);
+    for (const n of prendre) montres.add(n);
+    return { numeros: enOrdre(montres), reste: !c.retire && c.serie.de + places - 1 < fin };
+  }
+
+  function ranger() {
+    const { numeros, reste } = numerosAMontrer();
+    for (const n of numeros) if (!tomes.has(n)) tomes.set(n, creerTome(n, mienne ? null : basculer));
+    const voulus = [h('legend', { class: 'lu' }, `Tomes de ${c.nom}`), ...numeros.map((n) => tomes.get(n).el), reste && suite].filter(Boolean);
+    // Remettre un tome déjà à sa place couperait son animation : on ne range que si la suite a changé.
+    if (voulus.length !== etagere.children.length || voulus.some((e, i) => i && e !== etagere.children[i])) {
+      const garde = document.activeElement;
+      etagere.replaceChildren(...voulus);
+      if (etagere.contains(garde)) garde.focus({ preventScroll: true });
+    }
+    peindre();
+  }
+
+  function peindre() {
+    for (const [n, tome] of tomes) {
+      const p = pris.get(n);
+      if (p && !p.moi) tome.peindre('pris', p.par);
+      else if (p) tome.peindre(rendre.has(n) ? 'rendu' : 'moi', 'toi');
+      else tome.peindre(prendre.has(n) ? (enCours ? 'pose' : 'choisi') : 'nu');
+    }
+    if (mienne) return;
+    etagere.disabled = enCours;
+    const plus = enOrdre(prendre);
+    const moins = enOrdre(rendre);
+    bouton.hidden = !plus.length && !moins.length && (c.retire || toutReserve(c));
+    bouton.disabled = enCours || repos || !(plus.length || moins.length);
+    const combien = (verbe, liste) => `${verbe} ${liste.length > 3 ? `${liste.length} tomes` : lesTomes(liste)}`;
+    bouton.textContent = enCours ? 'Enregistrement…'
+      : plus.length && moins.length ? 'Enregistrer mes changements'
+        : plus.length ? combien('Réserver', plus)
+          : moins.length ? combien('Annuler', moins) : 'Choisis des tomes';
+  }
+
+  function basculer(n) {
+    const choix = pris.get(n)?.moi ? rendre : prendre;
+    if (!choix.delete(n)) choix.add(n);
+    peindre();
+  }
+
+  async function envoyer() {
+    const plus = enOrdre(prendre);
+    const moins = enOrdre(rendre);
+    if (enCours || repos || !(plus.length || moins.length)) return;
+    enCours = true;
+    peindre();
+    try {
+      const vue = await changer(ici.id, 'choisirTomes', { cadeau: c.id, nom: memoire.nom, prendre: plus, rendre: moins });
+      if (ecran === ici) actualiser(vue);
+      annoncer(plus.length && moins.length ? 'Tes changements sont enregistrés.'
+        : plus.length ? `C’est réservé : tu offres ${lesTomes(plus)} de « ${c.nom} ».`
+          : `${majuscule(lesTomes(moins))} de « ${c.nom} » ${moins.length > 1 ? 'sont de nouveau libres' : 'est de nouveau libre'}.`);
+      if (ecran === ici) etatSerie.focus({ preventScroll: true });
+    } catch (refus) {
+      annoncer(refus.message);
+      // Un tome vient d'être pris : il s'emballe avec le bon prénom, et les autres choix restent cochés.
+      if (refus.code === 'deja' || refus.code === 'retire') await rafraichir(true);
+    } finally {
+      enCours = false;
+      repos = true;
+      peindre();
+      setTimeout(() => { repos = false; peindre(); }, REPOS);
+    }
+  }
+
+  /** Dit en toutes lettres qui offre quoi et ce qui reste : l'étagère n'affiche que des prénoms courts. */
+  function raconter() {
+    const parPersonne = new Map();
+    for (const [n, p] of pris) {
+      if (!p.moi && !c.retire && !estVoulu(c.serie, n)) continue;
+      const cle = p.moi ? '' : p.par;
+      parPersonne.set(cle, [...(parPersonne.get(cle) || []), n]);
+    }
+    const phrases = [...parPersonne].sort(([a], [b]) => (a ? 1 : 0) - (b ? 1 : 0))
+      .map(([par, numeros]) => h('p', { class: par ? 'note' : 'statut' }, `${par ? `${par} offre` : 'Tu offres'} ${lesTomes(enOrdre(numeros))}.`));
+    const { prenom } = ici.vue.liste;
+    const perdus = enOrdre(pris.keys()).filter((n) => pris.get(n).moi && !estVoulu(c.serie, n));
+    if (c.retire) phrases.unshift(h('p', { class: 'note' }, `${prenom} a retiré cette série de sa liste.`));
+    else if (perdus.length) phrases.unshift(h('p', { class: 'alerte' }, `${prenom} ne demande plus ${lesTomes(perdus)}. Touche-${perdus.length > 1 ? 'les' : 'le'} pour annuler.`));
+    if (c.retire) { /* Plus rien à réserver. */ } else if (toutReserve(c)) phrases.push(h('p', { class: 'note' }, 'Tous les tomes sont réservés.'));
+    else if (c.serie.a !== null) {
+      const libres = Array.from({ length: c.serie.a - c.serie.de + 1 }, (_, i) => c.serie.de + i).filter((n) => !pris.has(n));
+      if (pris.size) phrases.push(h('p', { class: 'note' }, `Encore ${libres.length > 1 ? 'libres' : 'libre'} : ${lesTomes(libres)}.`));
+    } else phrases.push(h('p', { class: 'note' }, 'Vérifie que le tome est déjà sorti avant de le réserver.'));
+    etatSerie.replaceChildren(...phrases);
+  }
+
+  let fiche = '';
+  let etat = '';
+  return { el, montrer(nouveau) {
+    c = nouveau;
+    const nouvelleFiche = JSON.stringify([c.nom, c.prix, c.lien, c.note, c.coeur, c.serie, c.retire]);
+    const nouvelEtat = JSON.stringify(c.pris || null);
+    if (nouvelleFiche === fiche && nouvelEtat === etat) return;
+    if (nouvelleFiche !== fiche) {
+      const deja = !mienne && c.serie.de > 1 ? ` ${ici.vue.liste.prenom} a déjà ${c.serie.de > 2 ? 'les précédents' : 'le premier'}.` : '';
+      texte.replaceChildren(...detailsCadeau(c, `${tomesVoulus(c.serie)}.${deja}`));
+      if (c.coeur) texte.querySelector('h2').prepend(h('span', { class: 'coeur-titre', title: 'Coup de cœur' }, dessin('i-coeur'), h('span', { class: 'lu' }, 'Coup de cœur : ')));
+    }
+    fiche = nouvelleFiche;
+    etat = nouvelEtat;
+    pris = new Map((c.pris || []).map((p) => [p.tome, p]));
+    for (const n of prendre) if (pris.has(n) || c.retire || !estVoulu(c.serie, n)) prendre.delete(n);
+    for (const n of rendre) if (!pris.get(n)?.moi) rendre.delete(n);
+    if (!places) { // La première fois, on montre assez de tomes pour en avoir douze de libres.
+      let libres = 0;
+      while (libres < PLACES && c.serie.de + places <= (c.serie.a ?? 999)) { if (!pris.has(c.serie.de + places)) libres++; places++; }
+    }
+    el.classList.toggle('prise', !mienne && toutReserve(c));
+    ranger();
+    if (!mienne) raconter();
+  } };
 }
 
 async function reserver(cadeau, carte, boite, bouton) {
@@ -539,7 +741,26 @@ function ouvrirCadeau(cadeau) {
   const note = h('textarea', { rows: 2, maxlength: 400 });
   note.value = cadeau?.note || '';
   const coeur = h('input', { type: 'checkbox', checked: cadeau?.coeur });
+  let enSerie = Boolean(cadeau?.serie);
+  const chiffre = (valeur) => h('input', { inputmode: 'numeric', maxlength: 3, autocomplete: 'off', value: valeur || null, oninput: () => decrireSerie() });
+  const possedes = chiffre(cadeau?.serie && cadeau.serie.de - 1);
+  const dernier = chiffre(cadeau?.serie?.a);
+  const resultat = h('p', { class: 'resultat', role: 'status' });
   const erreur = zoneErreur();
+
+  /** Lit les deux cases. Renvoie une phrase d'erreur, ou la série. */
+  function lireSerie() {
+    const [eus, fin] = [possedes, dernier].map((saisie) => saisie.value.trim());
+    if (![eus, fin].every((t) => /^\d{0,3}$/.test(t))) return 'Écris juste un numéro de tome, par exemple 5.';
+    const de = Number(eus || 0) + 1;
+    if (de > 999) return 'Le numéro de tome est trop grand.';
+    if (fin && Number(fin) < de) return `Tu as déjà le tome ${Number(fin)}. Le dernier tome voulu doit venir après.`;
+    return { de, a: fin ? Number(fin) : null };
+  }
+  function decrireSerie() {
+    const serie = lireSerie();
+    resultat.textContent = typeof serie === 'string' ? serie : `Sur ta liste : ${tomesVoulus(serie).toLowerCase()}.`;
+  }
   const apercu = h('div', { class: 'contenu apercu', 'data-teinte': 'glace' });
   const montrerApercu = () => {
     brouillon.image = completerLien(image.value);
@@ -549,29 +770,52 @@ function ouvrirCadeau(cadeau) {
   montrerApercu();
 
   const bouton = h('button', { class: 'bouton principal large' }, cadeau ? 'Enregistrer' : 'Ajouter à ma liste');
+  const champNom = champ('Ce qui te ferait plaisir', nom);
+  const champPrix = champ('Prix, si tu le connais', prix);
+  const champPrecisions = champ('Précisions', note, 'Taille, couleur, édition…');
+  const champPhoto = champ('Ou une photo', image, 'Sur le site du magasin : clic droit sur la photo (appui long sur téléphone), puis « Copier l’adresse de l’image ».');
+  const hautFormulaire = h('div', { class: 'avec-apercu' }, apercu, h('div', { class: 'pile' }, champNom, champPrix));
+  const blocSerie = h('div', { class: 'bloc-serie' },
+    champ('J’ai jusqu’au tome', possedes, 'Vide si tu n’en as aucun.'), champ('Dernier tome voulu', dernier, 'Vide si tu veux toute la suite.'), resultat);
+  const choixDessin = h('fieldset', { class: 'choix-dessin' }, h('legend', {}, 'Dessin'),
+    h('div', { class: 'dessins' }, Object.entries(DESSINS).map(([id, titre]) => h('label', { title: titre },
+      h('input', { type: 'radio', name: 'dessin', value: id, checked: id === brouillon.dessin, 'aria-label': titre, onchange: () => { brouillon.dessin = id; montrerApercu(); } }), dessin(id)))));
+  function montrerType() {
+    champNom.querySelector('label').textContent = enSerie ? 'Nom de la série' : 'Ce qui te ferait plaisir';
+    champPrix.querySelector('label').textContent = enSerie ? 'Prix d’un tome, si tu le connais' : 'Prix, si tu le connais';
+    champPrecisions.querySelector('.aide').textContent = enSerie ? 'Édition, langue…' : 'Taille, couleur, édition…';
+    hautFormulaire.classList.toggle('sans-apercu', enSerie);
+    apercu.hidden = choixDessin.hidden = champPhoto.hidden = enSerie;
+    blocSerie.hidden = !enSerie;
+    decrireSerie();
+  }
+
   const fenetre = ouvrirFenetre(cadeau ? 'Modifier l’idée' : 'Nouvelle idée', h('form', { class: 'pile', novalidate: true, onsubmit: async (e) => {
     e.preventDefault();
-    if (!nom.value.trim()) { erreur.textContent = 'Donne un nom à ton idée.'; nom.focus(); return; }
+    if (!nom.value.trim()) { erreur.textContent = enSerie ? 'Écris le nom de la série.' : 'Donne un nom à ton idée.'; nom.focus(); return; }
+    const serie = enSerie ? lireSerie() : null;
+    if (typeof serie === 'string') { erreur.textContent = serie; possedes.focus(); return; }
     erreur.textContent = '';
     const fin = occuper(bouton, 'Enregistrement…');
     try {
       const vue = await changer(ici.id, 'enregistrerCadeau', { cadeau: {
         id: cadeau?.id, nom: nom.value, prix: prix.value, lien: completerLien(lien.value), image: completerLien(image.value),
-        note: note.value, coeur: coeur.checked, dessin: brouillon.dessin } });
+        note: note.value, coeur: coeur.checked, dessin: enSerie ? 'livre' : brouillon.dessin, serie } });
       if (ecran === ici) actualiser(vue);
       fenetre.close();
       annoncer(cadeau ? 'C’est enregistré.' : `« ${nom.value.trim()} » est dans ta liste.`);
     } catch (refus) { erreur.textContent = refus.message; } finally { fin(); }
   } },
-  h('div', { class: 'avec-apercu' }, apercu, h('div', { class: 'pile' }, champ('Ce qui te ferait plaisir', nom), champ('Prix, si tu le connais', prix))),
+  // Le type se choisit une fois : le changer plus tard brouillerait ce que tes proches ont déjà réservé.
+  !cadeau && h('fieldset', { class: 'choix-type' }, h('legend', { class: 'lu' }, 'Type d’idée'),
+    [['Un cadeau', false], ['Une série', true]].map(([titre, serie]) => h('label', {},
+      h('input', { type: 'radio', name: 'type', class: 'lu', checked: serie === enSerie, onchange: () => { enSerie = serie; montrerType(); nom.focus(); } }), h('span', {}, titre)))),
+  hautFormulaire, blocSerie,
   champ('Lien vers le magasin', lien),
-  champ('Précisions', note, 'Taille, couleur, édition…'),
+  champPrecisions,
   h('label', { class: 'case' }, coeur, h('span', {}, h('strong', {}, 'Coup de cœur'), ' : à montrer en grand')),
-  h('fieldset', { class: 'choix-dessin' }, h('legend', {}, 'Dessin'),
-    h('div', { class: 'dessins' }, Object.entries(DESSINS).map(([id, titre]) => h('label', { title: titre },
-      h('input', { type: 'radio', name: 'dessin', value: id, checked: id === brouillon.dessin, 'aria-label': titre, onchange: () => { brouillon.dessin = id; montrerApercu(); } }), dessin(id))))),
-  champ('Ou une photo', image, 'Sur le site du magasin : clic droit sur la photo (appui long sur téléphone), puis « Copier l’adresse de l’image ».'),
-  erreur, bouton));
+  choixDessin, champPhoto, erreur, bouton));
+  montrerType();
   nom.focus();
 }
 

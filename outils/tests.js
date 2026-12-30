@@ -173,6 +173,117 @@ test('une ligne abîmée à la main ne bloque pas les autres listes', () => {
   assert.equal(reserver(google, lea, vue.cadeaux[0].id, 'Mamie', MAMIE).ok, true);
 });
 
+/* ---------- Les séries de tomes ---------- */
+
+function preparerSerie(serie = { de: 6, a: 10 }) {
+  const google = creerGoogle();
+  const lea = google.demander('creer', { prenom: 'Léa' }).donnees;
+  const id = google.demander('enregistrerCadeau', { ...lea, cadeau: { nom: 'One Piece', serie } }).donnees.cadeaux[0].id;
+  const choisir = (nom, appareil, prendre, rendre) => google.demander('choisirTomes', { id: lea.id, cadeau: id, nom, appareil, prendre, rendre });
+  const pris = (appareil = 'appareil-de-visite-01') => voir(google, lea, appareil).cadeaux[0].pris;
+  const changerSerie = (nouvelle) => google.demander('enregistrerCadeau', { ...lea, cadeau: { id, nom: 'One Piece', serie: nouvelle } });
+  return { google, lea, id, choisir, pris, changerSerie, lignesPrises: () => google.feuilles.get('Réservations (surprise)').cases.length - 1 };
+}
+
+test('série : prendre un tome laisse les autres libres', () => {
+  const { choisir, pris } = preparerSerie();
+  assert.equal(choisir('Mamie', MAMIE, [6]).ok, true);
+  assert.equal(choisir('Papa', PAPA, [8, 7]).ok, true);
+  assert.deepEqual(pris(PAPA), [{ tome: 6, par: 'Mamie', moi: false }, { tome: 7, par: 'Papa', moi: true }, { tome: 8, par: 'Papa', moi: true }]);
+});
+
+test('série : un tome déjà pris bloque toute la demande et dit lequel', () => {
+  const { choisir, pris } = preparerSerie();
+  choisir('Mamie', MAMIE, [6]);
+  const refuse = choisir('Papa', PAPA, [6, 7]);
+  assert.equal(refuse.code, 'deja');
+  assert.match(refuse.message, /Mamie.*tome 6/);
+  assert.deepEqual(pris().map((p) => p.tome), [6]);
+});
+
+test('série : une demande renvoyée ne crée pas de doublon', () => {
+  const { choisir, lignesPrises } = preparerSerie();
+  choisir('Mamie', MAMIE, [6, 7]);
+  assert.equal(choisir('Mamie', MAMIE, [7, 6, 6]).ok, true);
+  assert.equal(lignesPrises(), 1);
+});
+
+test('série : rendre un tome garde les autres, et seulement les siens', () => {
+  const { choisir, pris, lignesPrises } = preparerSerie();
+  choisir('Mamie', MAMIE, [6, 7]);
+  choisir('Papa', PAPA, [8]);
+  choisir('Mamie', MAMIE, [9]);
+  assert.equal(choisir('Mamie', MAMIE, [], [6, 8]).ok, true);
+  assert.deepEqual(pris().map((p) => p.tome + p.par), ['7Mamie', '8Papa', '9Mamie']);
+  // En un seul envoi : on rend deux tomes de deux lignes différentes et on en prend un autre.
+  assert.equal(choisir('Mamie', MAMIE, [10], [7, 9]).ok, true);
+  assert.deepEqual(pris().map((p) => p.tome + p.par), ['8Papa', '10Mamie']);
+  assert.equal(lignesPrises(), 2);
+});
+
+test('série : le propriétaire ne reçoit aucun indice, même en changeant ses tomes', () => {
+  const libre = preparerSerie();
+  const prise = preparerSerie();
+  prise.choisir('Mamie', MAMIE, [6, 7]);
+  const neutre = (s, reponse) => JSON.stringify(reponse).replaceAll(s.id, 'C').replaceAll(s.lea.id, 'L');
+  for (const action of [(s) => s.google.demander('lire', s.lea), (s) => s.changerSerie({ de: 7, a: 10 }), (s) => s.changerSerie({ de: 8, a: null }),
+    (s) => s.google.demander('enregistrerCadeau', { ...s.lea, cadeau: { id: s.id, nom: 'X', serie: null } }),
+    (s) => s.google.demander('retirerCadeau', { ...s.lea, cadeau: s.id })]) {
+    assert.equal(neutre(prise, action(prise)), neutre(libre, action(libre)));
+  }
+});
+
+test('série : un tome réservé puis plus demandé reste visible pour les proches', () => {
+  const { google, lea, id, choisir, pris, changerSerie } = preparerSerie();
+  choisir('Mamie', MAMIE, [6]);
+  changerSerie({ de: 7, a: 10 });
+  assert.deepEqual(pris(MAMIE), [{ tome: 6, par: 'Mamie', moi: true }]);
+  assert.equal(choisir('Papa', PAPA, [5]).code, 'retire');
+  assert.equal(choisir('Papa', PAPA, [11]).code, 'retire');
+  google.demander('retirerCadeau', { ...lea, cadeau: id });
+  assert.equal(voir(google, lea, MAMIE).cadeaux[0].retire, true);
+  assert.equal(choisir('Papa', PAPA, [8]).code, 'retire');
+  assert.equal(choisir('Mamie', MAMIE, [], [6]).ok, true);
+  assert.deepEqual(voir(google, lea, MAMIE).cadeaux, []);
+});
+
+test('série sans dernier tome : on peut prendre loin, dans la limite', () => {
+  const { choisir } = preparerSerie({ de: 1, a: null });
+  assert.equal(choisir('Mamie', MAMIE, [1, 112]).ok, true);
+  for (const faux of [0, -1, 1.5, 1000, '7', null]) assert.equal(choisir('Mamie', MAMIE, [faux]).code, 'tomes', String(faux));
+});
+
+test('série : les numéros impossibles sont refusés', () => {
+  const { changerSerie } = preparerSerie();
+  for (const faux of [{ de: 0, a: 5 }, { de: 6, a: 5 }, { de: '6', a: 9 }, { de: 1, a: 1000 }, { a: 4 }, true]) {
+    assert.equal(changerSerie(faux).code, 'tomes', JSON.stringify(faux));
+  }
+});
+
+test('une page ouverte avant les séries ne casse rien', () => {
+  const { google, lea, id, pris, choisir } = preparerSerie();
+  choisir('Mamie', MAMIE, [6]);
+  assert.equal(reserver(google, lea, id, 'Papa', PAPA).code, 'recharge');
+  assert.equal(google.demander('annuler', { id: lea.id, cadeau: id, appareil: MAMIE }).code, 'recharge');
+  // L'ancienne page modifie le nom sans connaître les séries : les tomes voulus restent.
+  const vue = google.demander('enregistrerCadeau', { ...lea, cadeau: { id, nom: 'One Piece couleur' } }).donnees;
+  assert.deepEqual(vue.cadeaux[0].serie, { de: 6, a: 10 });
+  assert.equal(pris().length, 1);
+});
+
+test('les idées simples déjà enregistrées marchent comme avant', () => {
+  const { google, lea, velo } = preparer();
+  const feuille = google.feuilles.get('Cadeaux');
+  const ancienne = JSON.parse(feuille.cases[1][2]);
+  delete ancienne.serie;
+  feuille.cases[1][2] = JSON.stringify(ancienne);
+  assert.equal(reserver(google, lea, velo, 'Mamie', MAMIE).ok, true);
+  assert.equal(google.demander('choisirTomes', { id: lea.id, cadeau: velo, nom: 'Papa', appareil: PAPA, prendre: [1] }).code, 'recharge');
+  const cadeau = voir(google, lea, PAPA).cadeaux[0];
+  assert.equal(cadeau.serie, null);
+  assert.deepEqual(cadeau.reserve, { par: 'Mamie', moi: false });
+});
+
 test('le nombre de listes créées par heure est limité', () => {
   const google = creerGoogle();
   let derniere;

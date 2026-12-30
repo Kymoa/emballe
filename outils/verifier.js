@@ -37,8 +37,20 @@ async function demander(action, donnees) {
     verifier('Deux réservations en même temps : une seule passe',
       ensemble.filter((r) => r.ok).length === 1 && ensemble.filter((r) => r.code === 'deja').length === 1);
 
+    const avecSerie = await demander('enregistrerCadeau', { ...liste, cadeau: { nom: 'Série', serie: { de: 6, a: 10 } } });
+    const serie = avecSerie.donnees?.cadeaux.find((c) => c.serie);
+    verifier('Le programme Google connaît les séries de tomes', Boolean(serie));
+    if (serie) {
+      const choisir = (nom, prendre) => demander('choisirTomes', { id: liste.id, cadeau: serie.id, nom, prendre, appareil: `verification-${nom.toLowerCase()}-0001` });
+      const tomes = await Promise.all([choisir('Mamie', [6]), choisir('Papa', [6]), choisir('Tonton', [7])]);
+      verifier('Le même tome demandé deux fois en même temps : un seul passe, les autres tomes restent libres',
+        tomes.slice(0, 2).filter((r) => r.ok).length === 1 && tomes[2].ok);
+    } else {
+      console.log('       Colle le nouveau Code.gs, puis : Gérer les déploiements > crayon > Nouvelle version > Déployer.');
+    }
+
     const proprietaire = await demander('lire', liste);
-    verifier('Le propriétaire ne voit aucune réservation', proprietaire.ok && !/reserve|Mamie|Papa/.test(JSON.stringify(proprietaire.donnees)));
+    verifier('Le propriétaire ne voit aucune réservation', proprietaire.ok && !/reserve|pris"|Mamie|Papa|Tonton/.test(JSON.stringify(proprietaire.donnees)));
     console.log(`       Temps de réponse : ${(proprietaire.duree / 1000).toFixed(1)} s`);
   } finally {
     verifier('La liste d’essai est effacée', (await demander('supprimer', liste)).ok);

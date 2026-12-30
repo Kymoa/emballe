@@ -24,6 +24,7 @@ const LIMITES = {
   prix: 30,
   note: 400,
   adresse: 1500,
+  tome: 999,
 };
 
 const PAPIERS = ['sapins', 'baies', 'rayures', 'etoiles', 'flocons', 'confettis'];
@@ -73,6 +74,7 @@ const ACTIONS = {
   remettreCadeau: { ecrit: true, faire: function (d) { return basculerRetrait(d, false); } },
   reserver: { ecrit: true, faire: reserver },
   annuler: { ecrit: true, faire: annuler },
+  choisirTomes: { ecrit: true, faire: choisirTomes },
 };
 
 /* ---------- Le propriétaire ---------- */
@@ -117,6 +119,12 @@ function enregistrerCadeau(d) {
   if (d.cadeau && d.cadeau.id) {
     const ancien = trouverCadeau(liste.a, d.cadeau.id);
     fiche.retire = Boolean(ancien.contenu.retire);
+    // Une page ouverte avant l'arrivée des séries n'envoie pas ce champ : on garde l'ancien.
+    if (d.cadeau.serie === undefined) fiche.serie = ancien.contenu.serie || null;
+    // Refusé dans tous les cas, réservé ou non : le propriétaire ne doit rien pouvoir en déduire.
+    if (Boolean(fiche.serie) !== Boolean(ancien.contenu.serie)) {
+      throw refus('type', 'Une idée ne peut pas devenir une série, ni l’inverse. Retire-la et ajoute-la à nouveau.');
+    }
     feuille.getRange(ancien.ligne, 3).setValue(JSON.stringify(fiche));
   } else {
     const visibles = cadeauxDe(liste.a).filter(function (c) { return !c.contenu.retire; });
@@ -149,7 +157,8 @@ function reserver(d) {
   if (!par) throw refus('prenom', 'Écris ton prénom pour réserver.');
 
   const cadeau = trouverCadeau(liste.a, d.cadeau);
-  const deja = reservationsDe(liste.a)[cadeau.a];
+  if (cadeau.contenu.serie) throw refus('recharge', 'Recharge la page pour choisir tes tomes.');
+  const deja = (reservationsDe(liste.a)[cadeau.a] || [])[0];
   if (deja && deja.contenu.appareil !== appareil) {
     throw refus('deja', deja.contenu.par + ' vient de réserver ce cadeau.');
   }
@@ -164,14 +173,68 @@ function reserver(d) {
 function annuler(d) {
   const liste = trouverListe(d.id);
   const appareil = jeton(d.appareil);
-  const reservation = reservationsDe(liste.a)[d.cadeau];
+  const reservation = (reservationsDe(liste.a)[d.cadeau] || [])[0];
   if (reservation) {
+    if (reservation.contenu.tomes) throw refus('recharge', 'Recharge la page pour choisir tes tomes.');
     if (reservation.contenu.appareil !== appareil) {
       throw refus('autre', 'Seule la personne qui a réservé peut annuler, depuis le même appareil.');
     }
     ouvrirOnglet('reservations').deleteRow(reservation.ligne);
   }
   return vueProche(liste, appareil);
+}
+
+/**
+ * Dans une série, chacun prend ses tomes. Le site envoie seulement ce qui change :
+ * une demande envoyée deux fois, ou depuis un vieil onglet, n'efface donc rien d'autre.
+ * Tout est vérifié avant d'écrire : si un seul tome est déjà pris, rien n'est enregistré.
+ */
+function choisirTomes(d) {
+  const liste = trouverListe(d.id);
+  const appareil = jeton(d.appareil);
+  const cadeau = trouverCadeau(liste.a, d.cadeau);
+  const serie = cadeau.contenu.serie;
+  if (!serie) throw refus('recharge', 'Recharge la page, puis réessaie.');
+
+  const lignesPrises = reservationsDe(liste.a)[cadeau.a] || [];
+  const pris = tomesPris(lignesPrises);
+  const demandes = numeros(d.prendre);
+  const prendre = demandes.filter(function (n) { return !pris[n] || pris[n].appareil !== appareil; });
+  const rendre = numeros(d.rendre).filter(function (n) { return demandes.indexOf(n) < 0; });
+
+  if (prendre.length) {
+    const par = texte(d.nom, LIMITES.prenom);
+    if (!par) throw refus('prenom', 'Écris ton prénom pour réserver.');
+    if (cadeau.contenu.retire) throw refus('retire', 'Cette série vient d’être retirée de la liste.');
+    const occupe = prendre.find(function (n) { return pris[n]; });
+    if (occupe) throw refus('deja', pris[occupe].par + ' vient de réserver le tome ' + occupe + '. Rien n’est enregistré pour l’instant.');
+    const horsListe = prendre.find(function (n) { return n < serie.de || (serie.a && n > serie.a); });
+    if (horsListe) throw refus('retire', 'Le tome ' + horsListe + ' n’est plus demandé.');
+    ouvrirOnglet('reservations').appendRow([cadeau.a, liste.a, JSON.stringify({ par: par, appareil: appareil, tomes: prendre })]);
+  }
+
+  // De bas en haut : effacer une ligne décale toutes celles du dessous.
+  lignesPrises.slice().reverse().forEach(function (l) {
+    if (l.contenu.appareil !== appareil || !l.contenu.tomes) return;
+    const gardes = l.contenu.tomes.filter(function (n) { return rendre.indexOf(n) < 0; });
+    if (gardes.length === l.contenu.tomes.length) return;
+    if (gardes.length) {
+      l.contenu.tomes = gardes;
+      ouvrirOnglet('reservations').getRange(l.ligne, 3).setValue(JSON.stringify(l.contenu));
+    } else {
+      ouvrirOnglet('reservations').deleteRow(l.ligne);
+    }
+  });
+  return vueProche(liste, appareil);
+}
+
+/** Pour chaque tome réservé : qui l'offre. */
+function tomesPris(lignesPrises) {
+  const pris = {};
+  lignesPrises.forEach(function (l) {
+    (l.contenu.tomes || []).forEach(function (n) { pris[n] = l.contenu; });
+  });
+  return pris;
 }
 
 /* ---------- Ce que chacun a le droit de voir ---------- */
@@ -198,10 +261,17 @@ function vueProche(liste, appareil) {
     cadeaux: cadeauxDe(liste.a)
       .filter(function (c) { return !c.contenu.retire || reservations[c.a]; })
       .map(function (c) {
-        const r = reservations[c.a];
+        const prises = reservations[c.a] || [];
+        const quiOffre = function (r) { return { par: r.par, moi: r.appareil === appareil }; };
         const cadeau = presenterCadeau(c);
         cadeau.retire = Boolean(c.contenu.retire);
-        cadeau.reserve = r ? { par: r.contenu.par, moi: r.contenu.appareil === appareil } : null;
+        if (cadeau.serie) {
+          const pris = tomesPris(prises);
+          cadeau.reserve = null;
+          cadeau.pris = Object.keys(pris).map(function (n) { return Object.assign({ tome: Number(n) }, quiOffre(pris[n])); });
+        } else {
+          cadeau.reserve = prises.length ? quiOffre(prises[0].contenu) : null;
+        }
         return cadeau;
       }),
   };
@@ -214,7 +284,10 @@ function presenterListe(liste) {
 
 function presenterCadeau(cadeau) {
   const c = cadeau.contenu;
-  return { id: cadeau.a, nom: c.nom, prix: c.prix, lien: c.lien, image: c.image, note: c.note, dessin: c.dessin, coeur: c.coeur };
+  return {
+    id: cadeau.a, nom: c.nom, prix: c.prix, lien: c.lien, image: c.image, note: c.note, dessin: c.dessin, coeur: c.coeur,
+    serie: c.serie || null,
+  };
 }
 
 /* ---------- Vérification de ce qui arrive ---------- */
@@ -240,7 +313,31 @@ function ficheCadeau(c) {
     note: texte(c.note, LIMITES.note),
     dessin: /^[a-z]{1,20}$/.test(c.dessin || '') ? c.dessin : 'cadeau',
     coeur: c.coeur === true,
+    serie: c.serie ? ficheSerie(c.serie) : null,
   };
+}
+
+/** Une série : les tomes voulus vont de « de » à « a ». Sans « a », la série continue. */
+function ficheSerie(s) {
+  const de = numero(s.de);
+  const a = s.a === null || s.a === undefined ? null : numero(s.a);
+  if (a !== null && a < de) throw refus('tomes', 'Le dernier tome voulu doit venir après ceux que tu as déjà.');
+  return { de: de, a: a };
+}
+
+function numero(valeur) {
+  if (typeof valeur !== 'number' || valeur % 1 !== 0 || valeur < 1 || valeur > LIMITES.tome) {
+    throw refus('tomes', 'Un numéro de tome va de 1 à ' + LIMITES.tome + '.');
+  }
+  return valeur;
+}
+
+/** Une suite de tomes, sans doublon et dans l'ordre. */
+function numeros(valeurs) {
+  if (!Array.isArray(valeurs)) return [];
+  return valeurs.slice(0, LIMITES.tome).map(numero)
+    .filter(function (n, i, tous) { return tous.indexOf(n) === i; })
+    .sort(function (x, y) { return x - y; });
 }
 
 function texte(valeur, maximum) {
@@ -290,9 +387,12 @@ function trouverCadeau(idListe, idCadeau) {
   return cadeau;
 }
 
+/** Pour chaque cadeau, ses lignes de réservation : une seule en général, plusieurs pour une série. */
 function reservationsDe(idListe) {
-  const parCadeau = {};
-  lignes('reservations').forEach(function (l) { if (l.b === idListe) parCadeau[l.a] = l; });
+  const parCadeau = Object.create(null);
+  lignes('reservations').forEach(function (l) {
+    if (l.b === idListe) (parCadeau[l.a] = parCadeau[l.a] || []).push(l);
+  });
   return parCadeau;
 }
 
