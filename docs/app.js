@@ -618,7 +618,11 @@ function creerCarteSerie(cadeau, mienne) {
     const { prenom } = ici.vue.liste;
     const perdus = enOrdre(pris.keys()).filter((n) => pris.get(n).moi && !estVoulu(c.serie, n));
     if (c.retire) phrases.unshift(h('p', { class: 'note' }, `${prenom} a retiré cette série de sa liste.`));
-    else if (perdus.length) phrases.unshift(h('p', { class: 'alerte' }, `${prenom} ne demande plus ${lesTomes(perdus)}. Touche-${perdus.length > 1 ? 'les' : 'le'} pour annuler.`));
+    else if (perdus.length) phrases.unshift(h('p', { class: 'alerte' }, `${prenom} ne demande plus ${lesTomes(perdus)}.`));
+    if ([...pris.values()].some((p) => p.moi)) {
+      const rang = phrases.findIndex((p) => p.className === 'statut');
+      phrases.splice(rang + 1, 0, h('p', { class: 'note' }, 'Pour annuler, touche ton tome, puis le bouton vert.'));
+    }
     if (c.retire) { /* Plus rien à réserver. */ } else if (toutReserve(c)) phrases.push(h('p', { class: 'note' }, 'Tous les tomes sont réservés.'));
     else if (c.serie.a !== null) {
       const libres = Array.from({ length: c.serie.a - c.serie.de + 1 }, (_, i) => c.serie.de + i).filter((n) => !pris.has(n));
